@@ -11,6 +11,11 @@ CREATE TABLE IF NOT EXISTS admin_users (
     full_name VARCHAR(128) NOT NULL,
     email VARCHAR(128),
     avatar_url TEXT,
+    must_change_password INTEGER DEFAULT 1,
+    recovery_email VARCHAR(128),
+    recovery_token VARCHAR(256),
+    recovery_token_expires_at NUMERIC,
+    status VARCHAR(32) DEFAULT 'ACTIVE',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -27,8 +32,13 @@ CREATE TABLE IF NOT EXISTS doctors (
     reg_number VARCHAR(64),
     department VARCHAR(128) DEFAULT 'Cardiology',
     status VARCHAR(32) DEFAULT 'ACTIVE',
+    deactivation_reason TEXT,
+    deactivated_by VARCHAR(128),
+    deactivated_at VARCHAR(64),
     avatar_url TEXT,
     permissions JSONB DEFAULT '["PATIENT_VIEW","PATIENT_CREATE","REPORT_VIEW","REPORT_UPLOAD","ANALYSIS_CREATE","ANALYSIS_VIEW","REPORT_EXPORT"]'::jsonb,
+    recovery_token VARCHAR(256),
+    recovery_token_expires_at NUMERIC,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -42,8 +52,13 @@ CREATE TABLE IF NOT EXISTS staff (
     password_hash VARCHAR(256) NOT NULL,
     department VARCHAR(128) DEFAULT 'Clinical Diagnostics',
     status VARCHAR(32) DEFAULT 'ACTIVE',
+    deactivation_reason TEXT,
+    deactivated_by VARCHAR(128),
+    deactivated_at VARCHAR(64),
     avatar_url TEXT,
     permissions JSONB DEFAULT '["PATIENT_VIEW","REPORT_VIEW","REPORT_UPLOAD"]'::jsonb,
+    recovery_token VARCHAR(256),
+    recovery_token_expires_at NUMERIC,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -58,12 +73,26 @@ CREATE TABLE IF NOT EXISTS patients (
     email VARCHAR(128),
     blood_group VARCHAR(16) DEFAULT 'O+',
     status VARCHAR(32) DEFAULT 'Active',
+    deactivation_reason TEXT,
+    deactivated_by VARCHAR(128),
+    deactivated_at VARCHAR(64),
     avatar_url TEXT,
     assigned_doctor_id VARCHAR(64),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 5. Medical Reports Table (Strict Document Grounding & Validation Status)
+-- 5. Active Sessions Table (Real Session Management & Invalidation)
+CREATE TABLE IF NOT EXISTS active_sessions (
+    token VARCHAR(256) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    role VARCHAR(32) NOT NULL,
+    user_name VARCHAR(128),
+    created_at NUMERIC NOT NULL,
+    expires_at NUMERIC NOT NULL,
+    is_revoked INTEGER DEFAULT 0
+);
+
+-- 6. Medical Reports Table (Strict Document Grounding & Validation Status)
 CREATE TABLE IF NOT EXISTS medical_reports (
     id VARCHAR(64) PRIMARY KEY,
     report_id VARCHAR(32) NOT NULL,
@@ -78,10 +107,22 @@ CREATE TABLE IF NOT EXISTS medical_reports (
     validation_status VARCHAR(64) DEFAULT 'VALIDATED',
     validation_reason TEXT,
     uploaded_by VARCHAR(128) DEFAULT 'Authorized Clinician',
+    extracted_patient_name VARCHAR(128),
+    identity_verification_status VARCHAR(64) DEFAULT 'UNVERIFIED',
+    identity_match_score NUMERIC DEFAULT 0.0,
+    identity_details TEXT,
+    is_deleted INTEGER DEFAULT 0,
+    deleted_by VARCHAR(128),
+    deleted_at VARCHAR(64),
+    delete_reason TEXT,
+    identity_status VARCHAR(64) DEFAULT 'IDENTITY_VERIFIED',
+    patient_name_on_report VARCHAR(128),
+    identity_mismatch_reason TEXT,
+    document_hash VARCHAR(256),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 6. Report Parameters Table (Grounded Extracted Numerical Lab Values)
+-- 7. Report Parameters Table (Grounded Extracted Numerical Lab Values)
 CREATE TABLE IF NOT EXISTS report_parameters (
     id VARCHAR(64) PRIMARY KEY,
     report_id VARCHAR(32) NOT NULL,
@@ -97,7 +138,7 @@ CREATE TABLE IF NOT EXISTS report_parameters (
     category VARCHAR(64) DEFAULT 'General'
 );
 
--- 7. Longitudinal AI Analyses Table
+-- 8. Longitudinal AI Analyses Table
 CREATE TABLE IF NOT EXISTS analyses (
     id VARCHAR(64) PRIMARY KEY,
     analysis_id VARCHAR(64) UNIQUE NOT NULL,
@@ -119,7 +160,20 @@ CREATE TABLE IF NOT EXISTS analyses (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 8. Activity Logs Table (Audit & Human Operations)
+-- 9. Generated Reports Table
+CREATE TABLE IF NOT EXISTS generated_reports (
+    id VARCHAR(64) PRIMARY KEY,
+    gen_report_id VARCHAR(64) UNIQUE NOT NULL,
+    patient_id VARCHAR(32) NOT NULL,
+    report_type VARCHAR(64) NOT NULL,
+    generated_by VARCHAR(128) NOT NULL,
+    reports_used_json JSONB NOT NULL,
+    file_path TEXT,
+    status VARCHAR(32) DEFAULT 'Completed',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 10. Activity Logs Table (Audit & Human Operations)
 CREATE TABLE IF NOT EXISTS activity_logs (
     id VARCHAR(64) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
@@ -131,7 +185,7 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 9. Security & Compliance Audit Logs Table
+-- 11. Security & Compliance Audit Logs Table
 CREATE TABLE IF NOT EXISTS audit_logs (
     id VARCHAR(64) PRIMARY KEY,
     log_id VARCHAR(64) UNIQUE NOT NULL,
@@ -143,10 +197,14 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     provider VARCHAR(64),
     status VARCHAR(32) DEFAULT 'SUCCESS',
     details TEXT,
+    actor_user_id VARCHAR(64),
+    actor_role VARCHAR(32),
+    target_user_id VARCHAR(64),
+    reason TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 10. AI Provider Configuration & Health Registry
+-- 12. AI Provider Configuration & Health Registry
 CREATE TABLE IF NOT EXISTS ai_providers (
     id VARCHAR(64) PRIMARY KEY,
     provider_key VARCHAR(64) UNIQUE NOT NULL,
@@ -160,7 +218,74 @@ CREATE TABLE IF NOT EXISTS ai_providers (
     last_active VARCHAR(64)
 );
 
--- 11. Wound Assessments Table (AI-Assisted Wound & Ulcer Progress Monitoring)
+-- 13. Support Messages / Admin Requests Table
+CREATE TABLE IF NOT EXISTS support_messages (
+    id VARCHAR(64) PRIMARY KEY,
+    ticket_id VARCHAR(64) UNIQUE NOT NULL,
+    sender_id VARCHAR(64) NOT NULL,
+    sender_name VARCHAR(128) NOT NULL,
+    sender_role VARCHAR(32) NOT NULL,
+    patient_id VARCHAR(32),
+    report_id VARCHAR(32),
+    subject VARCHAR(256) NOT NULL,
+    message TEXT NOT NULL,
+    status VARCHAR(32) DEFAULT 'OPEN',
+    admin_reply TEXT,
+    replied_by VARCHAR(128),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 14. Patient Report Capacity Limits Table
+CREATE TABLE IF NOT EXISTS patient_report_limits (
+    patient_id VARCHAR(32) PRIMARY KEY,
+    max_reports INTEGER DEFAULT 5,
+    updated_by VARCHAR(128),
+    updated_reason TEXT,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 15. Doctor Availability & Scheduling Configuration
+CREATE TABLE IF NOT EXISTS doctor_availability (
+    doctor_id VARCHAR(64) PRIMARY KEY,
+    working_days_json JSONB DEFAULT '["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]'::jsonb,
+    start_time VARCHAR(32) DEFAULT '09:00 AM',
+    end_time VARCHAR(32) DEFAULT '05:00 PM',
+    slot_duration_mins INTEGER DEFAULT 30,
+    break_start VARCHAR(32) DEFAULT '01:00 PM',
+    break_end VARCHAR(32) DEFAULT '02:00 PM',
+    blocked_dates_json JSONB DEFAULT '[]'::jsonb,
+    is_available INTEGER DEFAULT 1,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 16. Patient Appointments Table
+CREATE TABLE IF NOT EXISTS appointments (
+    id VARCHAR(64) PRIMARY KEY,
+    appointment_id VARCHAR(64) UNIQUE NOT NULL,
+    patient_id VARCHAR(32) NOT NULL REFERENCES patients(patient_id) ON DELETE CASCADE,
+    patient_name VARCHAR(128),
+    doctor_id VARCHAR(64) NOT NULL,
+    doctor_name VARCHAR(128),
+    department VARCHAR(128),
+    appointment_date VARCHAR(32) NOT NULL,
+    slot_time VARCHAR(32) NOT NULL,
+    status VARCHAR(32) DEFAULT 'CONFIRMED',
+    reason TEXT,
+    proposed_new_date VARCHAR(32),
+    proposed_new_slot VARCHAR(32),
+    created_by VARCHAR(128),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 17. System Metadata Table
+CREATE TABLE IF NOT EXISTS system_metadata (
+    key VARCHAR(128) PRIMARY KEY,
+    value TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 18. Wound Assessments Table (AI-Assisted Wound & Ulcer Progress Monitoring)
 CREATE TABLE IF NOT EXISTS wound_assessments (
     id VARCHAR(64) PRIMARY KEY,
     assessment_id VARCHAR(64) UNIQUE NOT NULL,
@@ -189,7 +314,7 @@ CREATE TABLE IF NOT EXISTS wound_assessments (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 12. Wound Monthly Visits Table
+-- 19. Wound Monthly Visits Table
 CREATE TABLE IF NOT EXISTS wound_visits (
     id VARCHAR(64) PRIMARY KEY,
     visit_id VARCHAR(64) UNIQUE NOT NULL,
@@ -207,7 +332,7 @@ CREATE TABLE IF NOT EXISTS wound_visits (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 13. Wound Visit Photos Table (1 to 10 photos per monthly visit)
+-- 20. Wound Visit Photos Table (1 to 10 photos per monthly visit)
 CREATE TABLE IF NOT EXISTS wound_visit_photos (
     id VARCHAR(64) PRIMARY KEY,
     photo_id VARCHAR(64) UNIQUE NOT NULL,
@@ -227,14 +352,15 @@ CREATE TABLE IF NOT EXISTS wound_visit_photos (
 
 -- 1. Initial Designated Admin Account (admin / admin1315)
 -- Password hash: SHA-256("admin1315" + "medi_trend_secure_salt_2026")
-INSERT INTO admin_users (id, username, password_hash, full_name, email, avatar_url)
+INSERT INTO admin_users (id, username, password_hash, full_name, email, avatar_url, must_change_password)
 VALUES (
     'admin-root-001',
     'admin',
     'f087ea0b571ce16930a0586e372579b9ae7d9d0689b60b73010b9911e8609537',
     'Hospital Administrator',
     'admin@hospital.org',
-    NULL
+    NULL,
+    1
 ) ON CONFLICT (username) DO NOTHING;
 
 -- 2. Initial Designated Active Doctor Account (dr.arvind@hospital.org / doctor1315)
